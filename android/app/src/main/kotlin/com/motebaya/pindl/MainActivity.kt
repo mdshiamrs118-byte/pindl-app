@@ -1,8 +1,10 @@
 package com.motebaya.pindl
 
+import android.content.Intent
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 /**
  * MainActivity with CORRECT storage handling for Android 10+
@@ -22,6 +24,37 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     companion object {
         private const val TAG = "PinDL-MainActivity"
+        private const val SHARE_CHANNEL = "com.motebaya.pindl/share"
+    }
+
+    // Text received through the system share sheet (ACTION_SEND text/plain).
+    // Cold start: held here until Dart asks for it (getInitialSharedText).
+    // Warm start: pushed straight to Dart from onNewIntent.
+    private var pendingSharedText: String? = null
+    private var shareChannel: MethodChannel? = null
+
+    /** Pull shared text out of an intent; null if it is not a text share. */
+    private fun extractSharedText(intent: Intent?): String? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        // Re-opening from the recents list replays the original intent —
+        // that must not re-trigger a download.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        // Consume it so activity re-creation cannot deliver it twice.
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        return text?.takeIf { it.isNotBlank() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val text = extractSharedText(intent) ?: return
+        val channel = shareChannel
+        if (channel != null) {
+            channel.invokeMethod("onSharedText", text)
+        } else {
+            pendingSharedText = text
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -42,6 +75,20 @@ class MainActivity : FlutterActivity() {
         // release builds.
         if (BuildConfig.DEBUG) {
             BootPluginAssert.assertRegisteredPlugins(BuildConfig.FLAVOR)
+        }
+
+        // Share-sheet channel (cold-start fetch + warm-start push).
+        pendingSharedText = extractSharedText(intent)
+        shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL).also { ch ->
+            ch.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialSharedText" -> {
+                        result.success(pendingSharedText)
+                        pendingSharedText = null
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         }
 
         // Register the media MethodChannel via extracted handler (reusable in background engine)

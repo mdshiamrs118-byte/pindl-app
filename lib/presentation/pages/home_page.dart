@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
+import '../../core/platform/share_intent_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/neumorphism_theme.dart';
 import '../../core/utils/pin_url_validator.dart';
@@ -65,6 +66,10 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
   // Foreground service manager for background execution
   ForegroundServiceManager? _foregroundServiceManager;
 
+  /// True while a pin shared from another app is being fetched; when the
+  /// fetch reaches "ready", the download starts without another tap.
+  bool _autoDownloadShared = false;
+
   @override
   void initState() {
     super.initState();
@@ -73,12 +78,14 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkStoragePermission();
       _initForegroundService();
+      _initShareIntake();
     });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    ShareIntentService.clearOnSharedText();
     _inputController.dispose();
     _disposeVideoController();
     _foregroundServiceManager?.dispose();
@@ -92,6 +99,87 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
     }
     // Delegate lifecycle events to foreground service manager
     _foregroundServiceManager?.didChangeAppLifecycleState(state);
+  }
+
+  // ── Share-sheet intake ──
+
+  /// Receive links shared to PinDL from other apps (cold + warm start).
+  Future<void> _initShareIntake() async {
+    ShareIntentService.setOnSharedText(_handleSharedText);
+    final initial = await ShareIntentService.getInitialSharedText();
+    if (initial != null && mounted) _handleSharedText(initial);
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 3),
+      ));
+  }
+
+  /// A link was shared to the app: fill the input, fetch, and (for a pin)
+  /// download straight away.
+  void _handleSharedText(String text) {
+    if (!mounted) return;
+
+    final url = SharedLinkParser.extractPinterestUrl(text);
+    if (url == null) {
+      _showSnack('No Pinterest link found in the shared text.');
+      return;
+    }
+
+    final job = ref.read(jobProvider);
+    if (job.isExtracting || job.isDownloading) {
+      _showSnack('Another task is running. Share the link again when it finishes.');
+      return;
+    }
+
+    // Start from a clean slate so the new pin does not inherit a previous
+    // result card / continue-mode state.
+    _disposeVideoController();
+    ref.read(settingsProvider.notifier).setContinueMode(false);
+    ref.read(jobProvider.notifier).reset();
+
+    _inputController.text = url;
+    _validateInput(url);
+
+    if (_inputType != 'pin') {
+      // A profile link: fill it in but let the user choose options + Submit.
+      _showSnack('Link added. Tap Submit to continue.');
+      return;
+    }
+
+    final settings = ref.read(settingsProvider);
+    _autoDownloadShared = true;
+    ref.read(historyProvider.notifier).addPending(url);
+    ref.read(jobProvider.notifier).startExtraction(
+          input: url,
+          mediaType: settings.mediaType,
+          saveMetadata: settings.saveMetadata,
+          maxPages: settings.maxPages,
+          verbose: settings.verbose,
+        );
+  }
+
+  /// Runs after a shared pin finished fetching: download it automatically.
+  /// Video pins download the video, everything else downloads the image(s).
+  void _autoDownloadSharedPin(AppJobState job) {
+    final pin = job.singlePinResult;
+    if (pin == null) return;
+    final settings = ref.read(settingsProvider);
+    final wantVideo = pin.hasVideoContent;
+    ref.read(jobProvider.notifier).startDownload(
+          outputPath: 'Downloads/PinDL',
+          mediaType: wantVideo ? MediaType.video : MediaType.image,
+          overwrite: settings.overwrite,
+          downloadImage: !wantVideo,
+          downloadVideo: wantVideo,
+          saveMetadata: settings.saveMetadata,
+          verbose: settings.verbose,
+        );
   }
 
   // ── Foreground service initialization ──
@@ -355,6 +443,20 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
     
     // Listen for job state changes to update history
     ref.listen<AppJobState>(jobProvider, (previous, next) {
+      // Share-sheet flow: chain the download once the pin is fetched.
+      if (_autoDownloadShared) {
+        if (next.status == JobStatus.readyToDownload) {
+          _autoDownloadShared = false;
+          // Deferred: never mutate the provider from inside its own listener.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _autoDownloadSharedPin(next);
+          });
+        } else if (next.status == JobStatus.failed ||
+            next.status == JobStatus.cancelled) {
+          _autoDownloadShared = false;
+        }
+      }
+
       // Update extraction history when transitioning from fetchingInfo to another state
       if (previous?.status == JobStatus.fetchingInfo && 
           next.status != JobStatus.fetchingInfo) {

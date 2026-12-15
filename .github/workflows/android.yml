@@ -1,0 +1,70 @@
+name: Android APK
+
+# Builds installable APKs on every push / PR / manual run and attaches them to
+# the run as downloadable artifacts. No secrets needed: when no keystore is
+# configured, android/app/build.gradle.kts signs the release build with the
+# debug key, which installs fine for personal use.
+# (Signed, tagged releases are handled by release-on-push.yml.)
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # lite   = smaller APK, no HLS->MP4 conversion
+        # ffmpeg = bundles FFmpeg for HLS video conversion (larger)
+        flavor: [lite, ffmpeg]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.5"
+          channel: stable
+          cache: true
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Build ${{ matrix.flavor }} APK (universal)
+        run: |
+          flutter build apk --release --flavor ${{ matrix.flavor }} \
+            --dart-define=ENABLE_FFMPEG=${{ matrix.flavor == 'ffmpeg' }}
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PinDL-${{ matrix.flavor }}-apk
+          path: build/app/outputs/flutter-apk/app-${{ matrix.flavor }}-release.apk
+          if-no-files-found: error
+          retention-days: 30
