@@ -101,23 +101,27 @@ class PinterestExtractorService {
       maxRedirects: 5,
     );
 
+    // Add cookie manager - this persists cookies across requests like axios.create() does
+    _dio.interceptors.add(CookieManager(_cookieJar));
+
     // Logged-in session: attach the login cookie to Pinterest requests. Added
-    // BEFORE the cookie manager so the jar's own cookies are merged with it.
+    // AFTER the cookie manager on purpose: the manager re-parses any Cookie
+    // header it finds, and real Pinterest cookie values make that parser throw
+    // ("Failed to load cookies for the request"). Appending afterwards keeps
+    // the raw string out of the parser.
     _dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
       final cookie = sessionCookie;
       if (cookie != null &&
           cookie.isNotEmpty &&
           options.uri.host.toLowerCase().contains('pinterest.')) {
         final existing = options.headers['Cookie'];
+        final safe = cookie.replaceAll(RegExp(r'[\r\n]'), '');
         options.headers['Cookie'] = (existing is String && existing.isNotEmpty)
-            ? '$existing; $cookie'
-            : cookie;
+            ? '$existing; $safe'
+            : safe;
       }
       handler.next(options);
     }));
-
-    // Add cookie manager - this persists cookies across requests like axios.create() does
-    _dio.interceptors.add(CookieManager(_cookieJar));
 
     _syncVerboseInterceptor();
   }
@@ -133,6 +137,7 @@ class PinterestExtractorService {
     if (_verbose) {
       if (_verboseInterceptor != null) return;
       final interceptor = LogInterceptor(
+        requestHeader: false, // would print the login cookie
         requestBody: false,
         responseBody: false,
         logPrint: (o) => _logService?.debug('[DIO] $o'),
