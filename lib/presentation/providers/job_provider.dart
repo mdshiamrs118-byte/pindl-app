@@ -26,6 +26,7 @@ import '../../data/controllers/download_coordinator.dart';
 import '../../data/controllers/extraction_controller.dart';
 import '../../data/controllers/feed_plan_migration.dart';
 import '../../data/services/pinterest_extractor_service.dart';
+import 'session_provider.dart';
 import '../../data/services/task_state_persistence.dart';
 import '../../data/models/background_task_state.dart';
 import '../utils/error_messages.dart';
@@ -1546,6 +1547,12 @@ final pinterestExtractorProvider = Provider<PinterestExtractorService>((ref) {
   final service = PinterestExtractorService(
     logService: ref.watch(logServiceProvider),
   );
+  // Logged-in session: read now, then follow login/logout WITHOUT rebuilding
+  // the service (rebuilding would reset the job state, see comment above).
+  service.sessionCookie = ref.read(pinSessionProvider).cookie;
+  ref.listen<PinSession>(pinSessionProvider, (_, next) {
+    service.sessionCookie = next.cookie;
+  });
   ref.onDispose(() => service.dispose());
   return service;
 });

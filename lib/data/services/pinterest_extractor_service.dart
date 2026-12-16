@@ -55,6 +55,10 @@ class PinterestExtractorService {
 
   PinterestConfig? _config;
 
+  /// Logged-in Pinterest session cookie (set from the in-app login). Sent only
+  /// to pinterest.* hosts — never to CDN/media hosts.
+  String? sessionCookie;
+
   PinterestExtractorService({
     Dio? dio,
     bool verbose = false,
@@ -96,6 +100,21 @@ class PinterestExtractorService {
       followRedirects: true,
       maxRedirects: 5,
     );
+
+    // Logged-in session: attach the login cookie to Pinterest requests. Added
+    // BEFORE the cookie manager so the jar's own cookies are merged with it.
+    _dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+      final cookie = sessionCookie;
+      if (cookie != null &&
+          cookie.isNotEmpty &&
+          options.uri.host.toLowerCase().contains('pinterest.')) {
+        final existing = options.headers['Cookie'];
+        options.headers['Cookie'] = (existing is String && existing.isNotEmpty)
+            ? '$existing; $cookie'
+            : cookie;
+      }
+      handler.next(options);
+    }));
 
     // Add cookie manager - this persists cookies across requests like axios.create() does
     _dio.interceptors.add(CookieManager(_cookieJar));

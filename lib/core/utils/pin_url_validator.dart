@@ -137,17 +137,15 @@ class PinUrlValidator {
 
     if (segments.isEmpty) return null;
 
-    // Login/signup wall: Pinterest sometimes bounces short links through
+    // Login wall: Pinterest sometimes bounces short links through
     //   /login/?next=%2Fpin%2F<id>%2Fsent%2F...&auth_gate=1
     // The real destination is in `next`; unwrap it instead of mistaking
     // "login" for a username.
-    const authPaths = {'login', 'signup', 'auth'};
-    if (authPaths.contains(segments[0].toLowerCase())) {
+    if (const {'login', 'signup', 'auth'}.contains(segments[0].toLowerCase())) {
       final next = uri.queryParameters['next'];
       if (next == null || next.isEmpty) return null;
       final nextUri = Uri.tryParse(next.startsWith('/') ? next : '/$next');
       if (nextUri == null) return null;
-      // Rebuild on the same host and clean it as a normal redirect target.
       return cleanRedirectedUrl(
           Uri(scheme: 'https', host: uri.host, path: nextUri.path).toString());
     }

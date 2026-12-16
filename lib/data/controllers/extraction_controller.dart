@@ -181,8 +181,11 @@ class ExtractionController {
 
       final cleaned = PinUrlValidator.cleanRedirectedUrl(rawRedirectUrl);
       if (cleaned == null) {
-        throw ValidationException(
-            'Could not parse redirected URL: $rawRedirectUrl');
+        final wall = rawRedirectUrl.contains('/login');
+        throw ValidationException(wall
+            ? 'Pinterest asked for a login. Tap the account icon (top right), '
+                'log in, then try again.'
+            : 'Could not parse redirected URL: $rawRedirectUrl');
       }
       resolvedInput = cleaned.value;
       isUsername = cleaned.type == 'username';

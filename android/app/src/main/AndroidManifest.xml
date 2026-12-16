@@ -45,6 +45,13 @@
             </intent-filter>
         </activity>
 
+        <!-- In-app Pinterest login (WebView) -->
+        <activity
+            android:name=".LoginActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <!-- Foreground service for background tasks (flutter_foreground_task) -->
         <service
             android:name="com.pravera.flutter_foreground_task.service.ForegroundService"

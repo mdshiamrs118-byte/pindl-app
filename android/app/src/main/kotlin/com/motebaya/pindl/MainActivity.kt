@@ -25,6 +25,8 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val TAG = "PinDL-MainActivity"
         private const val SHARE_CHANNEL = "com.motebaya.pindl/share"
+        private const val LOGIN_CHANNEL = "com.motebaya.pindl/login"
+        private const val REQ_LOGIN = 4101
     }
 
     // Text received through the system share sheet (ACTION_SEND text/plain).
@@ -32,6 +34,7 @@ class MainActivity : FlutterActivity() {
     // Warm start: pushed straight to Dart from onNewIntent.
     private var pendingSharedText: String? = null
     private var shareChannel: MethodChannel? = null
+    private var pendingLoginResult: MethodChannel.Result? = null
 
     /** Pull shared text out of an intent; null if it is not a text share. */
     private fun extractSharedText(intent: Intent?): String? {
@@ -43,6 +46,16 @@ class MainActivity : FlutterActivity() {
         // Consume it so activity re-creation cannot deliver it twice.
         intent.removeExtra(Intent.EXTRA_TEXT)
         return text?.takeIf { it.isNotBlank() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_LOGIN) return
+        val pending = pendingLoginResult ?: return
+        pendingLoginResult = null
+        val cookies = if (resultCode == RESULT_OK) data?.getStringExtra(LoginActivity.EXTRA_COOKIES) else null
+        pending.success(cookies) // null = cancelled
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -88,6 +101,29 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> result.notImplemented()
                 }
+            }
+        }
+
+        // Login channel: open the WebView login, or wipe its cookies on logout.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LOGIN_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "openLogin" -> {
+                    if (pendingLoginResult != null) {
+                        result.error("BUSY", "Login already open", null)
+                    } else {
+                        pendingLoginResult = result
+                        val i = Intent(this, LoginActivity::class.java)
+                            .putExtra(LoginActivity.EXTRA_USER_AGENT, call.argument<String>("userAgent"))
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(i, REQ_LOGIN)
+                    }
+                }
+                "clearLogin" -> {
+                    val cm = android.webkit.CookieManager.getInstance()
+                    cm.removeAllCookies { result.success(true) }
+                    cm.flush()
+                }
+                else -> result.notImplemented()
             }
         }
 

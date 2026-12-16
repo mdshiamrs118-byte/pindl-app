@@ -14,6 +14,7 @@ import '../../data/models/job_state.dart';
 import '../providers/history_provider.dart';
 import '../providers/job_provider.dart';
 import '../providers/log_provider.dart';
+import '../providers/session_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/theme_provider.dart';
 import '../widgets/board_picker.dart';
@@ -99,6 +100,45 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
     }
     // Delegate lifecycle events to foreground service manager
     _foregroundServiceManager?.didChangeAppLifecycleState(state);
+  }
+
+  // ── Pinterest login ──
+
+  Future<void> _showAccountDialog() async {
+    final loggedIn = ref.read(pinSessionProvider).isLoggedIn;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(loggedIn ? 'Logged in to Pinterest' : 'Pinterest login'),
+        content: Text(loggedIn
+            ? 'PinDL is using your Pinterest session for requests. Log out to remove it, or log in again if downloads start failing.'
+            : 'Pinterest sometimes asks for a login before showing a pin. Log in here once and PinDL will use your session.\n\nTip: use email + password (Google sign-in does not work inside app browsers).'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+          if (loggedIn)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('logout'),
+              child: const Text('Log out'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('login'),
+            child: Text(loggedIn ? 'Log in again' : 'Log in'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    final session = ref.read(pinSessionProvider.notifier);
+    if (action == 'logout') {
+      await session.logout();
+      _showSnack('Logged out.');
+    } else {
+      final ok = await session.login();
+      _showSnack(ok ? 'Logged in. Try your link again.' : 'Login cancelled.');
+    }
   }
 
   // ── Share-sheet intake ──
@@ -624,6 +664,17 @@ class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver
                 (themeMode == ThemeMode.system &&
                     MediaQuery.of(context).platformBrightness == Brightness.light),
             onChanged: (_) => ref.read(themeProvider.notifier).toggleTheme(context),
+          ),
+          const SizedBox(width: 8),
+
+          // Pinterest account (login) button
+          SoftIconButton(
+            icon: ref.watch(pinSessionProvider).isLoggedIn
+                ? Icons.account_circle
+                : Icons.login,
+            tooltip: 'Pinterest login',
+            size: 36,
+            onPressed: _showAccountDialog,
           ),
           const SizedBox(width: 8),
 
