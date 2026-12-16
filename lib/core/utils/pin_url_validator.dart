@@ -137,6 +137,21 @@ class PinUrlValidator {
 
     if (segments.isEmpty) return null;
 
+    // Login/signup wall: Pinterest sometimes bounces short links through
+    //   /login/?next=%2Fpin%2F<id>%2Fsent%2F...&auth_gate=1
+    // The real destination is in `next`; unwrap it instead of mistaking
+    // "login" for a username.
+    const authPaths = {'login', 'signup', 'auth'};
+    if (authPaths.contains(segments[0].toLowerCase())) {
+      final next = uri.queryParameters['next'];
+      if (next == null || next.isEmpty) return null;
+      final nextUri = Uri.tryParse(next.startsWith('/') ? next : '/$next');
+      if (nextUri == null) return null;
+      // Rebuild on the same host and clean it as a normal redirect target.
+      return cleanRedirectedUrl(
+          Uri(scheme: 'https', host: uri.host, path: nextUri.path).toString());
+    }
+
     // Case 1: Pin URL — path starts with "pin" followed by numeric ID
     if (segments.length >= 2 && segments[0] == 'pin') {
       final pinId = segments[1];
@@ -152,7 +167,7 @@ class PinUrlValidator {
 
     // Case 2: Username URL — first segment is a username (not "pin", not system paths)
     final firstSegment = segments[0];
-    final systemPaths = {'pin', 'search', 'ideas', 'settings', 'business', '_', 'oauth', 'resource'};
+    final systemPaths = {'pin', 'login', 'signup', 'auth', 'search', 'ideas', 'settings', 'business', '_', 'oauth', 'resource'};
     if (!systemPaths.contains(firstSegment) &&
         RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(firstSegment)) {
       return ResolvedInput(

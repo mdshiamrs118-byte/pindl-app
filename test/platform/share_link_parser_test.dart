@@ -3,6 +3,7 @@ import 'package:pindl/core/platform/share_intent_service.dart';
 import 'package:pindl/core/utils/pin_url_validator.dart';
 
 void main() {
+  loginWallTests();
   group('SharedLinkParser.extractPinterestUrl', () {
     test('bare pin.it short link', () {
       expect(SharedLinkParser.extractPinterestUrl('https://pin.it/AbC123'),
@@ -46,6 +47,23 @@ void main() {
         final url = SharedLinkParser.extractPinterestUrl(text)!;
         expect(PinUrlValidator.detectInputType(url), 'pin');
       }
+    });
+  });
+}
+
+void loginWallTests() {
+  group('cleanRedirectedUrl login wall', () {
+    test('unwraps pin from /login/?next=', () {
+      final r = PinUrlValidator.cleanRedirectedUrl(
+          'https://www.pinterest.com/login/?next=%2Fpin%2F811210951663904097%2Fsent%2F%3Finvite_code%3Dabc%26sfo%3D1&auth_gate=1&gate_ref=direct');
+      expect(r?.type, 'pin');
+      expect(r?.pinId, '811210951663904097');
+    });
+
+    test('login without next is not a username', () {
+      expect(
+          PinUrlValidator.cleanRedirectedUrl('https://www.pinterest.com/login/'),
+          isNull);
     });
   });
 }
